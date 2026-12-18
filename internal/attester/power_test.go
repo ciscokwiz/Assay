@@ -263,6 +263,7 @@ func TestRunEventsEmitsPowerUses(t *testing.T) {
 	go func() {
 		done <- w.RunEvents(ctx, 5*time.Millisecond,
 			func(FlagTransition) {},
+			nil,
 			func(e PowerExercised) {
 				got = append(got, e)
 				if len(got) == 4 {

@@ -175,12 +175,17 @@ Returns the two independent versions this server speaks:
 ```json
 {
   "schema_version": 1,
-  "route_version": "v1"
+  "route_version": "v1",
+  "scanner_version": "dev+38b5825719ba"
 }
 ```
 
 `schema_version` is the `Report` shape ([api-versioning.md](api-versioning.md));
-`route_version` is the `/api/vN` namespace. The embedded UI calls this before
+`route_version` is the `/api/vN` namespace. `scanner_version` names the Assay
+build serving the endpoint: the release tag, or `dev+<commit>` for a
+development build (#764). Every scan report carries the same `scanner_version`
+outside its evidence preimage, so hashes stay stable while two verdicts can
+still be told apart by the build that produced them. The embedded UI calls this before
 rendering and refuses to render a report whose `schema_version` it does not
 know, showing a reload prompt instead.
 
@@ -548,6 +553,12 @@ emitted as:
 
 - `assay_scan_outcomes_total{class="..."}`: scan results per outcome class (`complete`, `undetermined`, `not_found`, `upstream_failure`).
 - `assay_source_failures_total{source="..."}`: scans whose report recorded that source as not having answered.
+- `assay_scheduler_last_start_age_seconds`: gauge, seconds since the last scheduled observation started (`-1` if none).
+- `assay_scheduler_last_success_age_seconds`: gauge, seconds since the last successful scheduled observation (`-1` if none).
+- `assay_scheduler_failures_total`: counter, failed scheduled observation scans.
+
+The JSON body carries the same scheduler values as `scheduler_last_start_age_seconds`,
+`scheduler_last_success_age_seconds`, and `scheduler_failures`.
 
 Status codes:
 
@@ -606,6 +617,13 @@ Response:
   ```sh
   assay serve -attested attested.json -staleness-window 36h
   ```
+- `scheduler`: scheduled-observation state from `assay serve -observe FILE`.
+  Informational: it never changes `status` or the HTTP code. Fields: `status`
+  (`not_configured`, `never_succeeded`, `ok`, `failing`, or `stale` when the
+  last success is older than twice the interval), `interval_secs`, `last_start`,
+  `last_success`, `last_start_age_secs`, `last_success_age_secs`, `failures`,
+  and `last_error` (present after a failure). Ages are `-1` when the event has
+  not happened. Without `-observe`, `status` is `not_configured`.
 
 Status codes:
 
@@ -647,3 +665,21 @@ Status codes:
 - [integrating.md](integrating.md) — how a consumer reads reports out of this
   API and gates on them.
 - [cli.md](cli.md) — the same reports from the command line.
+
+## TypeScript types
+
+`clients/ts/assay.d.ts` is generated from `openapi.yaml` with
+`openapi-typescript` and committed, so a TypeScript client can import the
+`paths` and `components` types without running a generator:
+
+```ts
+import type { paths, components } from "./clients/ts/assay.d.ts";
+
+type Report = components["schemas"]["Report"];
+type ScanResponse = paths["/api/v1/scan"]["get"]["responses"][200]["content"]["application/json"];
+```
+
+Regenerate the file with `make types` (or `./scripts/gen-types.sh`). The
+generator version is pinned in `scripts/gen-types.sh`; CI runs `make types`
+and fails when the committed file differs from the spec, so a change to
+`openapi.yaml` must include the regenerated types.

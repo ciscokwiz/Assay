@@ -701,6 +701,14 @@ type Report struct {
 	// carry the fact that it was produced under identity binding.
 	ScannerBound bool `json:"scanner_bound,omitempty"`
 
+	// ScannerVersion names the build that produced this report (#764): the
+	// release tag, or "dev+<commit>" for a development build. It is report
+	// metadata outside the evidence preimage (like AccountabilityReason and
+	// Sources), so adding it changes no existing evidence hash. A consumer
+	// comparing two verdicts can tell whether the scanner changed between
+	// them, which scanner_bound alone cannot say.
+	ScannerVersion string `json:"scanner_version,omitempty"`
+
 	// Sources summarises each data source consulted during the scan: its URL,
 	// outcome and retrieval time. It is JSON-only and outside the evidence
 	// preimage (like RequestedURL and LatestLedger), so adding it does not
