@@ -139,6 +139,17 @@ matching section — see [CONTRIBUTING.md](CONTRIBUTING.md#changelog).
 
 ## CLI and HTTP API
 
+- **2026-12-18 — account exposure in the UI, `serve -record/-replay`, browser
+  end-to-end tests.** The UI gains an account exposure mode over
+  `/api/v1/exposure` (`/?account=G…`): paged to the end, `Retry-After`
+  honoured with a visible countdown, undetermined and failed assets labelled,
+  no aggregate ([#610](https://github.com/use-assay/Assay/issues/610)). The
+  holder field accepts `M…` accounts. `assay serve` takes `-record DIR` and
+  `-replay DIR` like `scan`, and a Playwright suite in `e2e/ui` drives the UI
+  against a replayed server (`make e2e-ui`,
+  [#612](https://github.com/use-assay/Assay/issues/612)). `assay attestation
+  -raw` prints `PREIMAGE_VERSION` as a fourth field
+  ([#609](https://github.com/use-assay/Assay/issues/609)).
 - **2026-12-17 — contract holders.** `holder=` on `GET /api/v1/scan` accepts
   a `C…` contract. Its balance entry in the asset's Stellar Asset Contract is
   read over Stellar RPC and reported with the trustline reasoning, attributed
