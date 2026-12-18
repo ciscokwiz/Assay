@@ -21,7 +21,7 @@ STELLAR_CLI_VERSION := 27.1.0
 
 .PHONY: help doctor all build build-release test test-notify test-preimage test-reproducibility test-stellar-cli-version check-translations test-check-translations cover lint fmt vet run clean \
 	offline-test e2e-standalone \
-	contract-test contract-lint contract-build wasm-size \n	build-contract deploy-testnet attest reattest test-reattest-corpus test-multisig-admin-plan read check-stellar-cli-version verify-gate verify-wasm \n	eval-record eval-compare
+	contract-test contract-lint contract-build contract-fuzz wasm-size \n	build-contract deploy-testnet attest reattest test-reattest-corpus test-multisig-admin-plan read check-stellar-cli-version verify-gate verify-wasm \n	eval-record eval-compare
 
 help: ## List every target with a one-line description
 	@awk 'BEGIN {FS = ":.*## "; print "Usage: make <target>\n\nTargets:"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -144,6 +144,20 @@ contract-lint: ## Check contract formatting and run clippy with warnings denied
 
 contract-build: ## Compile the contracts to wasm without the stellar optimizer
 	cd $(CONTRACTS) && cargo build --release --target wasm32v1-none
+
+# contract-fuzz replays the committed regression inputs, then runs the registry
+# sequence fuzzer (#611) for CONTRACT_FUZZ_SECS. It needs a nightly toolchain
+# and cargo-fuzz (see assay-contracts/fuzz/README.md). On macOS the sanitizer is
+# off and the instrumented registry dylib resolves coverage symbols at load
+# time, because Apple's linker otherwise refuses it.
+CONTRACT_FUZZ_SECS ?= 60
+ifeq ($(shell uname),Darwin)
+CONTRACT_FUZZ_ENV := RUSTFLAGS="-Clink-arg=-undefined -Clink-arg=dynamic_lookup"
+CONTRACT_FUZZ_FLAGS := --sanitizer none
+endif
+contract-fuzz: ## Replay fuzz regressions, then fuzz registry sequences for CONTRACT_FUZZ_SECS (default 60)
+	cd $(CONTRACTS)/fuzz && cargo test
+	cd $(CONTRACTS)/fuzz && $(CONTRACT_FUZZ_ENV) cargo +nightly fuzz run $(CONTRACT_FUZZ_FLAGS) registry_sequences -- -max_total_time=$(CONTRACT_FUZZ_SECS)
 
 wasm-size: ## Check the contract wasm sizes against assay-contracts/wasm-size-baseline.json
 	./scripts/check-wasm-size.sh
