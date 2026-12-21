@@ -118,6 +118,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scan/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a batch of assets
+         * @description Accepts up to 50 assets and scans at most 4 at once. Results stay in request order. Every item is answered independently: a failed asset returns an error in its result without failing the batch. Each item consumes one token from the configured scan rate limiter.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BatchRequest"];
+                };
+            };
+            responses: {
+                /** @description One report or error for every requested asset. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchResponse"];
+                    };
+                };
+                /** @description Invalid JSON, missing assets, or more than 50 assets. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                405: components["responses"]["MethodNotAllowed"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/history": {
         parameters: {
             query?: never;
@@ -576,6 +629,19 @@ export interface components {
              */
             error_kind?: "undetermined" | "unevaluated" | "stale" | "inconsistent" | "partial_check_set" | "scan_failed";
         };
+        BatchRequest: {
+            /** @description Asset identifiers in the order they should be returned. */
+            assets: string[];
+        };
+        BatchResponse: {
+            results: components["schemas"]["BatchResult"][];
+        };
+        BatchResult: {
+            /** @description The requested asset identifier. */
+            asset: string;
+            report?: components["schemas"]["Report"];
+            error?: components["schemas"]["Error"];
+        };
         Error: {
             /** @description Human-readable description of the problem. */
             error: string;
@@ -634,11 +700,31 @@ export interface components {
              * @enum {string}
              */
             outcome: "answered" | "not_listed" | "failed" | "skipped";
+            /** @description Explanation for a skipped or failed source, when available. */
+            reason?: string;
             /**
              * Format: date-time
              * @description When the source answered or when the attempt was made for a failed fetch. Zero for skipped sources.
              */
             retrieved_at?: string;
+        };
+        /** @description Horizon /assets trustline holder counts across authorization states. restricted is authorized_to_maintain_liabilities + unauthorized. */
+        DistributionAccounts: {
+            authorized: number;
+            authorized_to_maintain_liabilities: number;
+            unauthorized: number;
+            restricted: number;
+        };
+        /** @description Horizon /assets balance totals across authorization states, rendered as the exact decimal strings Horizon returns. */
+        DistributionBalances: {
+            authorized: string;
+            authorized_to_maintain_liabilities: string;
+            unauthorized: string;
+        };
+        /** @description Horizon /assets trustline holder counts and balance totals across authorization states (#766). JSON-only report metadata outside the evidence preimage. */
+        Distribution: {
+            accounts: components["schemas"]["DistributionAccounts"];
+            balances: components["schemas"]["DistributionBalances"];
         };
         /** @description Upstream Date header diagnostic. It does not change observation timestamps and is excluded from evidence_hash. */
         ClockSkew: {
@@ -713,6 +799,7 @@ export interface components {
             mechanics: string[];
             findings: components["schemas"]["Finding"][];
             evidence: components["schemas"]["Evidence"][];
+            distribution?: components["schemas"]["Distribution"];
             /** @description Per-source outcome summary: each data source consulted during the scan, with its outcome (answered, not_listed, failed, skipped) and retrieval time. JSON-only, outside the evidence preimage. Omitted when no checks ran. */
             sources?: components["schemas"]["SourceOutcome"][];
             /** @description Present only when an upstream Date header exceeds the local clock-skew threshold. */

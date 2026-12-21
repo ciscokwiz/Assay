@@ -7,11 +7,12 @@ scripts can ask for a tab-separated `-raw` form where one exists. `verify` and
 
 ```
 usage:
-  assay scan CODE-ISSUER|C...     classify one asset and print the report as JSON
+  assay scan [-format json|text] [-holder G...] CODE-ISSUER|C...
+                                  classify one asset and print the report
                                   (a C... SAC address is resolved via Stellar RPC)
   assay attestation CODE-ISSUER   print the on-chain attest() arguments for one asset
   assay verify [-json] [-max-age SECS] [-differential [-rpc URL]]
-               [-registry-rpc URL] [-contract C...] [-network NETWORK] CODE-ISSUER
+               [-registry-rpc URL] [-contract C...] [-registry-network NETWORK] [-scan-network NETWORK] CODE-ISSUER
                                   compare a live scan with the on-chain attestation
                                   (with -differential, also re-read issuer flags via RPC)
   assay verify -bundle IN [-json]
@@ -20,7 +21,7 @@ usage:
                                   compare two saved reports and print what changed
   assay history [-guarantee] [-raw] [-server URL] CODE-ISSUER
                                   print the asset's observation history
-  assay registry-history [-registry-rpc URL] [-rpc URL] [-contract C...] [-network NETWORK] [-json] ASSET
+  assay registry-history [-registry-rpc URL] [-rpc URL] [-contract C...] [-registry-network NETWORK] [-json] ASSET
                                   print the registry's attest/revoke events for an asset
                                   (CODE-ISSUER or SAC address), bounded by RPC event retention
   assay verify-preimage [-version VERSION] HASH PREIMAGE
@@ -44,8 +45,8 @@ Commands that scan also accept:
   -no-cache                re-fetch curated sources and asset lists on every scan
 
 Commands that scan the live ledger (scan, attestation, history, serve) accept:
-  -network NAME            pubnet (default) or testnet; picks the SDF Horizon
-                           for that network. serve also reads env ASSAY_NETWORK
+  -network NAME            pubnet (default), testnet or a passphrase with a Horizon URL
+                           serve also reads ASSAY_SCAN_NETWORK (formerly ASSAY_NETWORK)
 
 Commands that consume SEP-0042 asset lists (scan, attestation, history, serve)
 also accept:
@@ -58,6 +59,8 @@ contract's name() is read through Stellar RPC and accepted only if re-deriving
 its SAC address reproduces the input.
 
 The scan command additionally accepts:
+  -format json|text       output JSON (default) or a human-readable summary
+  -holder G...            add the holder's trustline exposure to the report
   -record DIR             save every upstream response into DIR with a
                           manifest, for later -replay
   -replay DIR             serve every upstream response from a recording;
@@ -79,13 +82,19 @@ The history command additionally accepts:
 The verify command additionally accepts:
   -registry-rpc URL       Soroban RPC endpoint for the registry (env ASSAY_RPC_URL)
   -contract ID            registry contract id (env ASSAY_CONTRACT_ID)
-  -network NAME           network used to derive the SAC id (env ASSAY_NETWORK)
+  -scan-network NAME      live Horizon scan network (env ASSAY_SCAN_NETWORK)
+  -registry-network NAME  registry SAC network (env ASSAY_REGISTRY_NETWORK)
+  -network NAME           legacy alias for -registry-network
 
 The serve command additionally accepts:
   -history-retention N    observations kept per asset (default 256)
   -observe FILE           path to asset list file (text lines or attested.json) for scheduled observation
   -observe-interval DURATION
                           interval between scheduled scans (default 6h)
+  -scan-rate RPS          per-client /api/v1/scan refill rate in requests/s (default 0: off; env ASSAY_SCAN_RATE)
+  -scan-burst N           per-client /api/v1/scan burst size when -scan-rate > 0 (default 10; env ASSAY_SCAN_BURST)
+  -exposure-rate RPS      per-client /api/v1/exposure refill rate in requests/s (default 1; env ASSAY_EXPOSURE_RATE)
+  -exposure-burst N       per-client /api/v1/exposure burst size (default 5; env ASSAY_EXPOSURE_BURST)
   -trusted-proxies CIDR[,CIDR...]
                           trusted reverse proxy CIDRs for rate limiting
   -attested FILE          attested-set file (attested.json format); /readyz
@@ -141,7 +150,7 @@ Assay scans pubnet unless told otherwise. To scan testnet:
 See [networks.md](networks.md) for how each check behaves on testnet, the
 undetermined rules, the evidence binding and the `ASSAY_NETWORK` caveat.
 
-```
+```sh
 ./assay scan -network testnet CODE-ISSUER
 ./assay serve -network testnet
 ASSAY_NETWORK=testnet ./assay serve
@@ -154,8 +163,35 @@ network. Any other Horizon host is taken to be pubnet, so pass `-network
 testnet` with a private testnet Horizon. A `-network` that contradicts an SDF
 Horizon URL is refused at startup.
 
-Only `serve` reads `ASSAY_NETWORK` as the network to scan. For `verify` and
-`registry-history` the same variable names the registry's network.
+Use `ASSAY_SCAN_NETWORK` for `serve` and `verify`. For one release, `serve`
+still accepts `ASSAY_NETWORK` as a fallback. On `verify` and `registry-history`
+that old variable selects the registry SAC network and prints a deprecation
+warning. Migrate it to `ASSAY_REGISTRY_NETWORK`. Flags override environment
+settings. A registry network never changes the live Horizon scan.
+
+For example, to compare pubnet facts with the registry deployed on testnet:
+
+```sh
+./assay verify -scan-network pubnet -registry-network testnet CODE-ISSUER
+./assay registry-history -registry-network testnet CODE-ISSUER
+```
+
+History reads events only. Set `-registry-rpc` and `-contract` for another
+deployment. The registry network determines the SAC lookup key.
+
+### Standalone Quickstart
+
+With Quickstart running in standalone mode, replace CODE-ISSUER with a
+classic asset created on that ledger. Use the exact passphrase from the
+Horizon root. Custom networks require an explicit endpoint.
+
+```sh
+./assay scan -network 'Standalone Network ; February 2017' -horizon http://localhost:8000 CODE-ISSUER
+```
+
+A missing or mismatched root passphrase stops the scan. The evidence binds
+the full passphrase. Public reputation services and curated lists are
+inapplicable, so the reputation finding stays undetermined.
 
 One server scans one network. The history log does not record which, so do not
 reuse a `-history` file (the container's `/data` volume) across networks.
@@ -168,10 +204,10 @@ variable, which in turn overrides the public default
 (`https://horizon.stellar.org`). Evidence URLs in the report name the endpoint
 that actually answered, so a report produced against a private Horizon says so.
 
-```
-./assay scan -horizon https://horizon.example.org CODE-ISSUER
-./assay attestation -horizon https://horizon.example.org CODE-ISSUER
-./assay serve -addr :8080 -horizon https://horizon.example.org
+```sh
+./assay scan -network pubnet -horizon https://horizon.example.org CODE-ISSUER
+./assay attestation -network pubnet -horizon https://horizon.example.org CODE-ISSUER
+./assay serve -addr :8080 -network pubnet -horizon https://horizon.example.org
 ```
 
 ## assay scan
@@ -179,8 +215,23 @@ that actually answered, so a report produced against a private Horizon says so.
 Scans one asset and prints the full report: the findings, the reasoning behind
 each, and the evidence every conclusion is attributed to.
 
-```
+```sh
 ./assay scan CODE-ISSUER              # the findings and reasoning
+```
+
+Use `-format text` for a short human-readable summary, or leave the format at
+its default `json` for the complete report:
+
+```sh
+./assay scan -format text CODE-ISSUER
+./assay scan -format json CODE-ISSUER
+```
+
+Add `-holder G...` (or `M...`, or `C...`) to include that account's
+trustline exposure under the report's `exposure` key:
+
+```sh
+./assay scan -holder GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN CODE-ISSUER
 ```
 
 The network's native asset is not scannable: it has no issuer account, so
@@ -224,7 +275,7 @@ deliberately does not submit anything: signing belongs to whoever holds the
 attester key, and keeping derivation separate from submission means the
 numbers going on-chain can be inspected before a key ever touches them.
 
-```
+```sh
 ./assay attestation CODE-ISSUER       # severity, flags, evidence_hash
 ./assay attestation -preimage CODE-ISSUER   # + the bytes the hash commits to
 ./assay attestation -raw CODE-ISSUER  # just `SEVERITY<TAB>FLAGS<TAB>HASH<TAB>PREIMAGE_VERSION`
@@ -236,7 +287,7 @@ of the one it binds, and accepts `v1`, `v2`, `v3`, `v4` or the full
 scan is `v4`), but never add one: asking for a version that binds something
 the report lacks is refused.
 
-```
+```sh
 ./assay attestation -preimage -preimage-version v1 CODE-ISSUER
 ```
 
@@ -269,7 +320,7 @@ attestation: the exact response bytes the scan read, the report, the preimage,
 the digest and the scanner identity. The scan is recorded into a private
 temporary directory first, so a failed scan leaves no half-written archive.
 
-```
+```sh
 ./assay attestation -bundle attestation.tar.gz CODE-ISSUER
 ./assay verify -bundle attestation.tar.gz
 ```
@@ -283,7 +334,7 @@ Checks one asset end to end: re-scans it, recomputes the evidence hash, reads
 the on-chain attestation through Soroban RPC simulation without external dependencies, and reports whether the two
 agree. It replaces two commands and a human comparing hex by eye.
 
-```
+```sh
 ./assay verify CODE-ISSUER
 ./assay verify -json CODE-ISSUER
 ./assay verify -max-age 3600 CODE-ISSUER   # also treat an old attestation as stale
@@ -305,16 +356,18 @@ Flags:
 - `-registry-rpc URL` — Soroban RPC endpoint for the registry (default: SDF testnet,
   env `ASSAY_RPC_URL`).
 - `-contract ID` — registry contract ID (default: live deployment, env `ASSAY_CONTRACT_ID`).
-- `-network NAME` — network used to derive the SAC ID (default: `testnet`, env `ASSAY_NETWORK`).
+- `-scan-network NAME` chooses the live scan network (env `ASSAY_SCAN_NETWORK`).
+- `-registry-network NAME` derives the registry SAC ID (env `ASSAY_REGISTRY_NETWORK`, default `testnet`). The old `-network` flag remains an alias.
 
 Every command that scans also reads the asset's Stellar Asset Contract admin when
 an RPC endpoint is available: env `ASSAY_SAC_ADMIN_RPC_URL`. A testnet scan
 defaults to the SDF testnet endpoint; a pubnet scan skips the read unless the
 variable is set, because there is no pubnet RPC endpoint this project treats as
-authoritative. The admin is evidence only and never changes severity; see
+authoritative. The `sac_admin` entry in `sources` distinguishes an answered
+read from a failed or skipped one and gives the reason when missing. The admin is evidence only and never changes severity; see
 [the severity model](severity-model.md#the-sac-admin-is-evidence-not-a-severity-input).
 
-The contract and network default to `ASSAY_CONTRACT_ID` and `ASSAY_NETWORK` (or the
+The contract and network default to `ASSAY_CONTRACT_ID` and `ASSAY_REGISTRY_NETWORK` (or the
 compiled defaults: live testnet registry and testnet). The verdict classes are deliberately
 distinct, and each has its own exit code:
 
@@ -351,7 +404,7 @@ reported as such and never rendered as agreement.
 touches no network and runs no scan: it recomputes the digest from the archived
 preimage and checks every file the manifest binds.
 
-```
+```sh
 ./assay verify -bundle attestation.tar.gz
 ./assay verify -bundle attestation.tar.gz -json
 ```
@@ -371,7 +424,7 @@ capability bits added and removed, severity movement, accountability movement,
 and evidence-only changes. It runs the same detectors the history API uses, so
 "what changed" has one definition across the CLI and HTTP surfaces.
 
-```
+```sh
 ./assay scan CODE-ISSUER > before.json
 # ... time passes ...
 ./assay scan CODE-ISSUER > after.json
@@ -403,7 +456,7 @@ An observation that does not reduce to a known transition prints as
 `unknown`. The history view deliberately does not re-derive the verdict; it
 reports what each observation said.
 
-```
+```sh
 ./assay history CODE-ISSUER           # the observations as JSON
 ./assay history -raw CODE-ISSUER      # `ASSET<TAB>SEVERITY<TAB>TRANSITION<TAB>REASON`
 ```
@@ -448,7 +501,7 @@ checks the current bytes and then tests the supported v1-v4 representation
 changes. This comparison only downgrades a supplied preimage, since newer
 encodings bind metadata that older versions do not contain.
 
-```
+```sh
 ./assay verify-preimage HASH preimage.txt
 ./assay verify-preimage -version assay-evidence-v1 HASH preimage.txt
 ./assay attestation -preimage CODE-ISSUER | jq -r .preimage | ./assay verify-preimage HASH -
@@ -469,7 +522,7 @@ outcomes:
 Prints every check's ID and `Describe()` text from the default engine, matching
 the check set bound into v2/v3/v4 preimages.
 
-```
+```sh
 ./assay checks
 ```
 
@@ -491,7 +544,7 @@ instance** — the full flag table, where state lives and how to back it up,
 which probe to wire to what, metrics, rate limits, a reverse-proxy example and
 a hardened systemd unit — is covered in [serving.md](serving.md).
 
-```
+```sh
 ./assay serve -addr :8080
 ./assay serve -addr :8080 -history /var/lib/assay/history.jsonl
 ./assay serve -addr :8080 -history /var/lib/assay/history.jsonl -history-retention 1024
@@ -508,13 +561,14 @@ asset, for both the in-memory and the file-backed store; the default is 256 and
 policy is in [history.md](history.md).
 
 **Rate limiting.** `GET /api/v1/exposure` is always rate-limited (default: 5
-requests burst, 1 per second per client address) because one request fans out
-to a full scan per asset; a refused request returns `429 Too Many Requests`
-with a `Retry-After` header. `GET /api/v1/scan` is **not rate-limited** by
-`assay serve`, so local and development use works without configuration. A
-public deployment must limit it at the reverse proxy to protect the shared
-Horizon and StellarExpert upstreams; [serving.md](serving.md#reverse-proxy) has
-an example.
+requests burst, 1 per second per client address, tunable with `-exposure-rate`
+and `-exposure-burst` or `ASSAY_EXPOSURE_RATE` / `ASSAY_EXPOSURE_BURST`) because
+one request fans out to a full scan per asset; a refused request returns
+`429 Too Many Requests` with a `Retry-After` header. `GET /api/v1/scan` is
+**off by default** (`-scan-rate 0`), so local and development use works without
+configuration; pass `-scan-rate` and `-scan-burst` (or `ASSAY_SCAN_RATE` /
+`ASSAY_SCAN_BURST`) to bound per-client scan traffic directly in `assay serve`
+and/or limit it at the reverse proxy ([serving.md](serving.md#rate-limits)).
 
 Behind a reverse proxy or load balancer, configure `-trusted-proxies CIDR[,CIDR...]`
 so rate limiters key on the real client IP from `X-Forwarded-For` rather than
@@ -529,7 +583,7 @@ Probes a running server's liveness endpoint. It exists for the container
 image's `HEALTHCHECK`, which cannot use a shell or curl because the runtime is
 `scratch`.
 
-```
+```sh
 ./assay healthcheck
 ./assay healthcheck -url http://127.0.0.1:9090/healthz -timeout 2s
 ```
@@ -546,7 +600,7 @@ scanner produces this binary's reports, which preimage encoding it binds, and
 how the binary was built. `assay -version` and `assay --version` print the
 same thing.
 
-```
+```sh
 ./assay version
 ```
 
@@ -583,7 +637,7 @@ what is wrong, with a fix hint for each failure. It probes Horizon, Soroban RPC
 and StellarExpert with a short timeout and compares the network passphrases
 Horizon and Soroban RPC report against the selected network.
 
-```
+```sh
 ./assay doctor -network testnet
 ./assay doctor -network pubnet -horizon https://horizon.stellar.org \
   -rpc https://mainnet.sorobanrpc.com
